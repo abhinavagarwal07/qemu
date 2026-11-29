@@ -88,6 +88,29 @@ tests += {
   }
 }
 
+# The RV64 system emulator also supports RV32 CPUs and paired AMOCAS.D.
+# Enter the linked image directly, independently of the reset ROM byte order.
+zacas_qemu_args = ['-M', 'virt', '-display', 'none', '-serial', 'none',
+                  '-device', 'loader,addr=0x80000000,cpu-num=0', '-bios']
+foreach xlen, abi : {'32': 'ilp32', '64': 'lp64'}
+  foreach endian, big_endian : {'little': 'false', 'big': 'true'}
+    zacas_cflags = cflags + ['-march=rv' + xlen + 'ima_zicsr',
+                              '-mabi=' + abi, '-m' + endian + '-endian',
+                              '-Wl,--build-id=none']
+    if endian == 'big'
+      zacas_cflags += ['-DTEST_BIG_ENDIAN']
+    endif
+    tests += {
+      'test-zacas-pair.S': {
+        'exe_name': 'test-zacas-pair-rv' + xlen + '-' + endian,
+        'cflags': zacas_cflags,
+        'qemu_args': ['-cpu', 'rv' + xlen + ',zacas=true,big-endian=' +
+                     big_endian, zacas_qemu_args],
+      },
+    }
+  endforeach
+endforeach
+
 if 'qemu-system-riscv64' in emulators
   tcg_tests += {
     'riscv64-softmmu': {
