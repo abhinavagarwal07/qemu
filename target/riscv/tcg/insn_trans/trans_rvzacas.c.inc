@@ -39,7 +39,12 @@ static TCGv_i64 get_gpr_pair(DisasContext *ctx, int reg_num)
     }
 
     t = tcg_temp_new_i64();
-    tcg_gen_concat_tl_i64(t, cpu_gpr[reg_num], cpu_gpr[reg_num + 1]);
+    /* Zacas pairs map the lower-numbered register to the lower address. */
+    if (ctx->mo_endianness == MO_BE) {
+        tcg_gen_concat_tl_i64(t, cpu_gpr[reg_num + 1], cpu_gpr[reg_num]);
+    } else {
+        tcg_gen_concat_tl_i64(t, cpu_gpr[reg_num], cpu_gpr[reg_num + 1]);
+    }
     return t;
 }
 
@@ -48,11 +53,14 @@ static void gen_set_gpr_pair(DisasContext *ctx, int reg_num, TCGv_i64 t)
     assert(get_ol(ctx) == MXL_RV32);
 
     if (reg_num != 0) {
+        int reg_lo = reg_num + (ctx->mo_endianness == MO_BE);
+        int reg_hi = reg_num + (ctx->mo_endianness != MO_BE);
+
 #ifdef TARGET_RISCV32
-        tcg_gen_extr_i64_i32(cpu_gpr[reg_num], cpu_gpr[reg_num + 1], t);
+        tcg_gen_extr_i64_i32(cpu_gpr[reg_lo], cpu_gpr[reg_hi], t);
 #else
-        tcg_gen_ext32s_i64(cpu_gpr[reg_num], t);
-        tcg_gen_sari_i64(cpu_gpr[reg_num + 1], t, 32);
+        tcg_gen_ext32s_i64(cpu_gpr[reg_lo], t);
+        tcg_gen_sari_i64(cpu_gpr[reg_hi], t, 32);
 #endif
 
         if (get_xl_max(ctx) == MXL_RV128) {
@@ -120,14 +128,15 @@ static bool trans_amocas_q(DisasContext *ctx, arg_amocas_q *a)
     TCGv_i64 destl = get_gpr(ctx, a->rd, EXT_NONE);
     TCGv_i64 desth = get_gpr(ctx, a->rd == 0 ? 0 : a->rd + 1, EXT_NONE);
     MemOp memop = MO_ALIGN | MO_UO;
+    bool be = ctx->mo_endianness == MO_BE;
 
     memop |= ctx->mo_endianness;
-    tcg_gen_concat_i64_i128(src2, src2l, src2h);
-    tcg_gen_concat_i64_i128(dest, destl, desth);
+    tcg_gen_concat_i64_i128(src2, be ? src2h : src2l, be ? src2l : src2h);
+    tcg_gen_concat_i64_i128(dest, be ? desth : destl, be ? destl : desth);
     decode_save_opc(ctx, RISCV_UW2_ALWAYS_STORE_AMO);
     tcg_gen_atomic_cmpxchg_i128(dest, src1, dest, src2, ctx->mem_idx, memop);
 
-    tcg_gen_extr_i128_i64(destl, desth, dest);
+    tcg_gen_extr_i128_i64(be ? desth : destl, be ? destl : desth, dest);
 
     if (a->rd != 0) {
         gen_set_gpr(ctx, a->rd, destl);
